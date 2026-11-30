@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -36,6 +37,9 @@ _rerank_enabled = os.environ.get("RAG_RERANK_ENABLED", "false").lower()
 if _rerank_enabled not in {"true", "false"}:
     raise ValueError("RAG_RERANK_ENABLED must be true or false")
 rerank_enabled = _rerank_enabled == "true"
+rerank_min_score = float(os.environ.get("RAG_RERANK_MIN_SCORE", "0.45"))
+if not math.isfinite(rerank_min_score) or not 0.0 <= rerank_min_score <= 1.0:
+    raise ValueError("RAG_RERANK_MIN_SCORE must be finite and between 0 and 1")
 rerank_model = os.environ.get("RAG_RERANK_MODEL", "qwen3-rerank")
 rerank_url = os.environ.get("RAG_RERANK_URL",
     "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank")

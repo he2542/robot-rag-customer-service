@@ -53,7 +53,12 @@ class InternalKnowledgeRetriever:
             raise ValueError("Unknown retrieval mode")
         candidates = self.rankings(query, mode)[mode]
         if mode == "hybrid" and config.rerank_enabled:
-            candidates = self.reranker.rerank(query, candidates).documents
+            result = self.reranker.rerank(query, candidates)
+            if (result.status == "success" and result.scores
+                    and config.rerank_min_score > 0
+                    and result.scores[0] < config.rerank_min_score):
+                return []
+            candidates = result.documents
         return candidates[:config.retrieval_top_k]
 
     def rankings(self, query: str, mode: str = "hybrid") -> dict[str, list[Document]]:

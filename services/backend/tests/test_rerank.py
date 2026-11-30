@@ -1,4 +1,5 @@
 import json
+import runpy
 
 import httpx
 import pytest
@@ -15,6 +16,7 @@ from langchain_core.runnables import RunnableLambda
 def settings(monkeypatch):
     monkeypatch.setenv("DASHSCOPE_API_KEY", "private-test-key")
     monkeypatch.setattr(config, "rerank_enabled", False)
+    monkeypatch.setattr(config, "rerank_min_score", 0.45)
     monkeypatch.setattr(config, "rerank_url", "https://example.test/rerank")
     monkeypatch.setattr(config, "rerank_timeout", 3.0)
     monkeypatch.setattr(config, "rerank_model", "qwen3-rerank")
@@ -156,3 +158,54 @@ def test_generation_and_public_sources_use_final_reranked_documents(monkeypatch)
     events = list(service.stream_answer("普通问题", "test"))
     assert [d.id for d in captured] == ["5", "4", "3", "2"]
     assert events[0]["sources"][0] == {"id": "S1", "filename": "资料5.txt", "chunk_index": 5, "excerpt": "原文 5"}
+
+
+def test_low_top_score_refuses_without_sources_or_chat(monkeypatch):
+    monkeypatch.setattr(config, "rerank_enabled", True)
+    monkeypatch.setattr(config, "retrieval_mode", "hybrid")
+    payload = {"output": {"results": [
+        {"index": 0, "relevance_score": 0.4499},
+        {"index": 1, "relevance_score": 0.1},
+    ]}}
+    retriever = InternalKnowledgeRetriever(None, Reranker(transport=transport(payload)))
+    monkeypatch.setattr(retriever, "rankings", lambda *_: {"hybrid": docs(2)})
+    assert retriever.search("普通问题") == []
+
+    def unexpected_chat(_):
+        pytest.fail("Empty retrieval must not call the chat model")
+
+    service = RagService(retriever, RunnableLambda(unexpected_chat))
+    events = list(service.stream_answer("普通问题", "threshold-test"))
+    assert events == [
+        {"sources": []},
+        {"content": "当前内置知识库没有找到可用资料，无法据此确认。请补充型号或问题细节，必要时联系对应品牌售后。"},
+    ]
+
+
+@pytest.mark.parametrize("top_score,threshold,http_status,count,expected", [
+    (0.45, 0.45, 200, 3, ["2", "0"]),
+    (0.8, 0.45, 200, 3, ["2", "0"]),
+    (0.2, 0, 200, 3, ["2", "0"]),
+    (0.2, 0.45, 500, 3, ["0", "1"]),
+    (0.2, 0.45, 200, 1, ["0"]),
+])
+def test_threshold_preserves_top_k_fallback_and_skipped(
+        monkeypatch, top_score, threshold, http_status, count, expected):
+    monkeypatch.setattr(config, "rerank_enabled", True)
+    monkeypatch.setattr(config, "rerank_min_score", threshold)
+    monkeypatch.setattr(config, "retrieval_top_k", 2)
+    payload = {"output": {"results": [
+        {"index": 2, "relevance_score": top_score},
+        {"index": 0, "relevance_score": 0.1},
+        {"index": 1, "relevance_score": 0.01},
+    ]}}
+    retriever = InternalKnowledgeRetriever(None, Reranker(transport=transport(payload, http_status)))
+    monkeypatch.setattr(retriever, "rankings", lambda *_: {"hybrid": docs(count)})
+    assert [d.id for d in retriever.search("问题", "hybrid")] == expected
+
+
+@pytest.mark.parametrize("value", ["-0.1", "1.1", "nan", "inf", "-inf", "invalid"])
+def test_invalid_rerank_min_score_raises(monkeypatch, value):
+    monkeypatch.setenv("RAG_RERANK_MIN_SCORE", value)
+    with pytest.raises(ValueError):
+        runpy.run_path(config.__file__)
