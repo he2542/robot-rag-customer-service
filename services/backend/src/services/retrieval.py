@@ -6,11 +6,11 @@ import psycopg
 from langchain_core.documents import Document
 from src import config
 from .corpus import KNOWLEDGE_BASE, SCOPE_NOTE, load_internal_files
-from src.crud.knowledge import nearest_chunks, chunk_counts, scoped_chunks
+from src.crud.knowledge import nearest_chunks, chunk_counts, scoped_chunks, search_sparse_chunks
 from .keyword import KeywordIndex
 from .rerank import Reranker
 from .metadata import infer_category
-from .keyword import tokenize
+from .keyword import tokenize, sparse_query_tokens
 from .query_expansion import expand_query
 
 _diagnostics = ContextVar("metadata_prefilter_diagnostics", default=None)
@@ -71,7 +71,7 @@ class InternalKnowledgeRetriever:
         }.items() if value is not None}
         diagnostics = {"prefilter_applied": bool(category), "fallback": False,
                        "category": category, "reason": None, "explicit_filter": bool(filters) and not category,
-                       "query_expanded": False, "expansion_terms": []}
+                       "query_expanded": False, "expansion_terms": [], "sparse_backend": config.sparse_backend}
         _diagnostics.set(diagnostics)
         cache = {}
         candidates = (self.rankings(query, mode, **filters, _embedding_cache=cache)[mode]
@@ -114,13 +114,19 @@ class InternalKnowledgeRetriever:
         filters = {key: value for key, value in {"doc_categories": doc_categories, "sources": sources}.items()
                    if value is not None}
         vector_documents = self._vector_search(query, hashes, _embedding_cache, **filters) if mode != "keyword" else []
-        index = self._get_keyword_index(hashes, **filters) if mode != "vector" else None
-        keyword_documents = index.search(query, config.retrieval_candidate_k) if index is not None else []
+        index = (self._get_keyword_index(hashes, **filters)
+                 if mode != "vector" and config.sparse_backend == "memory" else None)
+        def sparse_search(text):
+            if config.sparse_backend == "memory":
+                return index.search(text, config.retrieval_candidate_k)
+            return as_documents(search_sparse_chunks(
+                hashes, KNOWLEDGE_BASE, sparse_query_tokens(text), config.retrieval_candidate_k, **filters))
+        keyword_documents = sparse_search(query) if mode != "vector" else []
         expansion_documents = []
         expansion = expand_query(query) if mode != "vector" and config.query_expansion_enabled else None
         if expansion and expansion.expanded:
-            # 同一快照上增加一次本地 BM25，避免再次读库或构建索引。
-            expansion_documents = index.search(expansion.retrieval_query, config.retrieval_candidate_k)
+            # memory 后端复用同一快照；postgres 后端直接走持久化稀疏索引查询。
+            expansion_documents = sparse_search(expansion.retrieval_query)
             diagnostics = _diagnostics.get()
             if diagnostics is not None:
                 diagnostics.update(query_expanded=True, expansion_terms=list(expansion.terms))

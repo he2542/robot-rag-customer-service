@@ -106,3 +106,14 @@ python -m evaluation.summarize_benchmark --root evaluation/results/run-300 --out
 程序按条目保存成功结果，同一个结果目录可续跑，既有题目、回答和分数不会被替换。中断写入造成的损坏文件需要先保留原件并核对，不应当作已完成结果；不要在同一目录并行运行两个相同阶段。
 
 `prepare / generate / validate / freeze` 用于创建新题集，不属于复现既有分数的必要步骤。它们会生成新问题与参考答案，需要先检查标签并冻结，再运行系统；禁止看过结果后调整标签以提升报告数值。原始模型检查说明也可能不准确，不能当作人工审校记录。
+
+
+## 持久化稀疏索引验证
+
+`tests/test_sparse_index.py` 覆盖配置、安全词元参数、过滤下推、CLI dry-run/apply、批量回填与 postgres 路径的桥接/回退契约；既有 BM25 测试显式选择 memory。全量离线测试无需数据库，不执行真实 SQL。`tests/test_postgres.py` 使用原有一次性测试库白名单及 RAG_RUN_DB_TESTS=1，覆盖新增列与旧表幂等迁移、GIN、中文英文混合 OR 检索、特殊符号、组合过滤、回填幂等与内容/元数据/向量保持。
+
+```bash
+python -m pytest tests/test_postgres.py -q -m integration
+```
+
+在同一 810 切片快照及固定问题、候选数、Top-K、桥接/精排设置下，分别配置 RAG_SPARSE_BACKEND=memory/postgres 运行检索评测，保留逐题候选、Hit/MRR、时延和查询计划。PostgreSQL 原生排名与 BM25 不等价；离线契约测试通过不提供召回提升或执行计划的实测结论。真实混合检索评测涉及 Embedding 用量；单独 keyword 比较与回填不调用模型。

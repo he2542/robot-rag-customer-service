@@ -217,3 +217,9 @@ def test_real_corpus_recall_and_standard_queries_never_change(documents):
         # 原题集保留所有已命中的指定证据，不允许 Hit@6 退化。
         if row["before_rank"] and row["before_rank"] <= 6:
             assert row["after_rank"] and row["after_rank"] <= 6
+
+
+@pytest.fixture(autouse=True)
+def memory_sparse_backend(monkeypatch):
+    # These tests exercise immutable BM25 snapshots and their read counts.
+    monkeypatch.setattr(config, "sparse_backend", "memory")

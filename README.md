@@ -6,8 +6,8 @@
 
 ## 功能
 
-- **混合检索**：向量召回与中文 BM25 各取 10 个片段，按片段 ID 去重，经 RRF 融合后默认取前 6 条作为上下文。
-- **口语术语桥接**：默认以本地词表将“回不去底座”等明确口语表达桥接至资料用词，最多补充 6 个术语；keyword/hybrid 增加权重为原问单路 0.5 的 BM25 召回，保留原问向量、精排和回答。`RAG_QUERY_EXPANSION_ENABLED=0` 可关闭，无额外模型请求。已含映射中的规范词时沿用原检索。
+- **混合检索**：向量召回与稀疏检索 各取 10 个片段，按片段 ID 去重，经 RRF 融合后默认取前 6 条作为上下文。
+- **口语术语桥接**：默认以本地词表将“回不去底座”等明确口语表达桥接至资料用词，最多补充 6 个术语；keyword/hybrid 增加权重为原问单路 0.5 的稀疏召回，保留原问向量、精排和回答。`RAG_QUERY_EXPANSION_ENABLED=0` 可关闭，无额外模型请求。已含映射中的规范词时沿用原检索。
 - **可切换检索模式**：支持 `hybrid`、`vector`、`keyword`，便于比较和回归。
 - **结构化元数据与 SQL 过滤**：切片保存 `doc_category`、`section_title` 和编号条目的 `item_number`；支持分类、来源文件过滤与保修政策意图预过滤，JSONB GIN 索引支持包含查询。
 - **可选模型精排**：在 RRF 后使用 `qwen3-rerank` 重排候选，再默认选前 6 条；支持关闭和失败回退。精排成功且最高分低于 `RAG_RERANK_MIN_SCORE`（默认 `0.45`）时直接拒答，不调用回答模型且来源为空；设为 `0` 可关闭阈值。
@@ -140,3 +140,6 @@ runtime/              # 本地会话数据，不纳入版本控制
 当前应用面向本地开发与受控演示，尚未实现应用级身份认证、会话归属校验和请求限速。随机会话 ID 不构成身份认证。公开部署前请阅读 [安全说明](SECURITY.md)。
 
 贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，许可证见 [LICENSE](LICENSE)。
+
+
+默认 `RAG_SPARSE_BACKEND=postgres` 使用中文预分词 + PostgreSQL 原生 tsvector/GIN，零新增扩展；`memory` 保留内存 BM25 用于离线与 A/B。已有数据库先在后端目录执行 `python -m src.cli init-db`，再用 `python -m src.cli backfill-sparse-index` 预览、加 `--apply` 回填；不调用 Embedding。详见 [后端说明](docs/backend.md) 与 [验证方式](docs/testing.md)。

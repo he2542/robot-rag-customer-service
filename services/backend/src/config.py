@@ -25,6 +25,9 @@ chunk_overlap = 100
 retrieval_top_k = int(os.environ.get("RAG_RETRIEVAL_TOP_K", "6"))
 if not 1 <= retrieval_top_k <= 20:
     raise ValueError("RAG_RETRIEVAL_TOP_K must be between 1 and 20")
+sparse_backend = os.environ.get("RAG_SPARSE_BACKEND", "postgres")
+if sparse_backend not in {"postgres", "memory"}:
+    raise ValueError("RAG_SPARSE_BACKEND must be postgres or memory")
 retrieval_mode = os.environ.get("RAG_RETRIEVAL_MODE", "hybrid")
 _query_expansion = os.environ.get("RAG_QUERY_EXPANSION_ENABLED", "true").lower()
 if _query_expansion not in {"true", "false", "1", "0"}:

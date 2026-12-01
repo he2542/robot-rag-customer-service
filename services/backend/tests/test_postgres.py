@@ -192,3 +192,43 @@ def test_internal_retrieval_excludes_uploads_and_superseded_versions(tmp_path, m
     assert internal_knowledge_status()["ready"] is True
     assert [doc.page_content for doc in retriever.invoke("电池")] == ["[来源：电池.txt]\n电池维护新版资料。"]
     assert counts() == (3, 3)  # Historical rows are preserved but excluded from retrieval.
+
+
+def test_sparse_schema_migration_search_and_backfill():
+    from src.text import sparse_query_tokens
+    with database.connect() as connection:
+        connection.execute("ALTER TABLE rag_chunks DROP COLUMN search_vector")
+    init_database()
+    init_database()
+    with database.connect() as connection:
+        column = connection.execute("SELECT is_nullable, column_default FROM information_schema.columns "
+                                    "WHERE table_name='rag_chunks' AND column_name='search_vector'").fetchone()
+        assert column[0] == 'NO' and 'tsvector' in column[1]
+        index = connection.execute("SELECT indexdef FROM pg_indexes WHERE indexname='rag_chunks_search_vector_gin'").fetchone()
+        assert 'gin (search_vector)' in index[0]
+    for digest, text, category in [('a', '电池 WiFi 2.4G E-01', 'maintenance'),
+                                    ('b', '滤网 H13', 'usage'), ('c', '的 呢！', 'general')]:
+        repository.insert_document(digest, digest, [text], [StubEmbeddings().embed_query(text)],
+                                   {'knowledge_base': 'kb', 'doc_category': category, 'source': digest})
+    def search(tokens, **filters):
+        return repository.search_sparse_chunks(['a', 'b', 'c'], 'kb', tokens, 10, **filters)
+    assert search(sparse_query_tokens('电池 WIFI'))[0][2] == 'a'
+    assert search(['电池', 'h13']) and len(search(['电池', 'h13'])) == 2
+    assert len(search(['电池', 'h13'], doc_categories=['maintenance'], sources=['a'])) == 1
+    assert search(['电池'], sources=['b']) == []
+    assert search(['电池'], doc_categories=[]) == []
+    assert repository.search_sparse_chunks(['b'], 'kb', ['电池'], 10) == []
+    assert repository.search_sparse_chunks(['a'], 'other', ['电池'], 10) == []
+    assert search(["'", ':', '|', '&', '!', "x');DROP TABLE rag_chunks;--"]) == []
+    assert search(sparse_query_tokens('? ? | :')) == []
+    with database.connect() as connection:
+        before = connection.execute('SELECT id, content, embedding::text, metadata FROM rag_chunks ORDER BY id').fetchall()
+        connection.execute("UPDATE rag_chunks SET search_vector=''::tsvector")
+    assert repository.backfill_sparse_index(batch_size=1) == {'scanned': 3, 'pending': 2, 'updated': 0}
+    assert search(['电池']) == []
+    assert repository.backfill_sparse_index(apply=True, batch_size=1)['updated'] == 2
+    assert repository.backfill_sparse_index(apply=True)['updated'] == 0
+    assert search(['电池'])[0][2] == 'a'
+    with database.connect() as connection:
+        after = connection.execute('SELECT id, content, embedding::text, metadata FROM rag_chunks ORDER BY id').fetchall()
+    assert before == after
