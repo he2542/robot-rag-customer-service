@@ -8,6 +8,11 @@ from time import perf_counter
 from uuid import uuid4
 
 logger = logging.getLogger("robot_rag.telemetry")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
 from src import config
 current = ContextVar("chat_telemetry", default=None)
 
