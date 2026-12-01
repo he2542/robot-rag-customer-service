@@ -26,6 +26,10 @@ retrieval_top_k = int(os.environ.get("RAG_RETRIEVAL_TOP_K", "6"))
 if not 1 <= retrieval_top_k <= 20:
     raise ValueError("RAG_RETRIEVAL_TOP_K must be between 1 and 20")
 retrieval_mode = os.environ.get("RAG_RETRIEVAL_MODE", "hybrid")
+_query_expansion = os.environ.get("RAG_QUERY_EXPANSION_ENABLED", "true").lower()
+if _query_expansion not in {"true", "false", "1", "0"}:
+    raise ValueError("RAG_QUERY_EXPANSION_ENABLED must be true, false, 1 or 0")
+query_expansion_enabled = _query_expansion in {"true", "1"}
 _metadata_prefilter = os.environ.get("RAG_METADATA_PREFILTER_ENABLED", "true").lower()
 if _metadata_prefilter not in {"true", "false"}:
     raise ValueError("RAG_METADATA_PREFILTER_ENABLED must be true or false")

@@ -21,6 +21,7 @@
 | `RAG_RETRIEVAL_TOP_K` | `6`，最终片段数，范围 1—20 |
 | `RAG_RETRIEVAL_CANDIDATES` | `10`，每路候选数，至少为 TOP_K，最大 100 |
 | `RAG_RRF_K` | `60`，RRF 正整数平滑常数 |
+| `RAG_QUERY_EXPANSION_ENABLED` | `true`，本地口语术语桥接；接受 `true/false/1/0`，`0` 关闭 |
 | `RAG_RERANK_ENABLED` | `false`，设为 `true` 为 hybrid 模式启用精排 |
 | `RAG_RERANK_MODEL` | `qwen3-rerank`，已验证的排序模型 |
 | `RAG_RERANK_TIMEOUT` | `3` 秒，HTTP 阶段超时，范围大于 0 且不超过 30 |
@@ -103,6 +104,14 @@ human：本轮问题和参考资料组成的 JSON
 `hybrid` 将向量与中文 BM25 的排名通过等权 RRF 融合；`vector` 保留纯向量模式，`keyword` 用于单独比较 BM25。两路均从数据库读取当前有效资料，按 UUID 去重。无关键词匹配时不凑足候选；系统故障沿用错误通道，不静默当作低相关性。
 
 实现见 `src/services/retrieval.py` 和 `src/services/keyword.py`，方法见 [混合检索设计](specs/hybrid-retrieval_design.md)，验证见 [测试](testing.md)。
+
+口语术语桥接由 `src/services/query_expansion.py` 的固定词表完成，覆盖回充、轮组、出水、吸尘、配网、缠绕、碰撞、噪音、沿边、越障、建图及选购表达。目标词直接采用内置语料中的“充电座、回充传感器、出水管、尘盒、WiFi、2.4G”等用词。仅明确短语命中才补词；原问包含任一映射规范词时整句保持原样。这一保守策略保护标准术语问法，也使重复扩展幂等。按词表顺序去重，最多补充 6 词。
+
+`keyword` 保留原问 BM25，并加入“原问 + 桥接词”的 BM25；`hybrid` 同时保留原问向量路。各路最多取 `RAG_RETRIEVAL_CANDIDATES` 条，原问每路权重为 1，桥接路为 0.5，按 `weight / (RAG_RRF_K + rank)` 求和、按片段 ID 去重；keyword 融合候选上限为两路之和，hybrid 维持原有两倍候选上限。0.5 使桥接证据补充候选，并提升多路共同命中的片段，同时降低单独桥接命中的优先级。原问没有明确命中时不执行额外 BM25；`vector` 完全跳过桥接。两次 BM25 共用同一索引快照与一次读库，不增加 Embedding、LLM 或精排调用次数。映射不作故障诊断，也不改变资料、切块、向量空间及提示词。
+
+分类推断与 overlap 覆盖率始终使用原问，显式过滤同时约束两路 BM25；自动回退复用原问向量，继续应用同一桥接规则。`diagnostics` 增加 `query_expanded` 与 `expansion_terms`，每次 search 重置；精排与生成均接收原有问题，不接收拼接词。多轮对话原有的独立问题改写流程保持原样。
+
+运行 `python -m evaluation.query_expansion` 可离线复现 810 切片上固定 12 条口语样本与原有 24 题的 BM25 对比，输出参数、证据锚点、完整候选和逐题排名；无需数据库或 API。相关测试见 `tests/test_query_expansion.py`。固定样本的命中率衡量指定证据召回，真实向量混合检索与最终回答质量需单独评测。
 
 ## 模型精排
 
