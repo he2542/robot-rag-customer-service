@@ -26,6 +26,11 @@
 | `RAG_RERANK_MODEL` | `qwen3-rerank`，已验证的排序模型 |
 | `RAG_RERANK_TIMEOUT` | `3` 秒，HTTP 阶段超时，范围大于 0 且不超过 30 |
 | `RAG_RERANK_URL` | 默认北京地域 DashScope 原生文本排序接口；须与密钥地域匹配 |
+| `RAG_RATE_LIMIT_REQUESTS` | `20`，单窗口允许的 `/api/chat` 请求数；`0` 关闭限流 |
+| `RAG_RATE_LIMIT_WINDOW_SECONDS` | `60`，滑动限流窗口秒数，正整数 |
+| `RAG_TRUST_PROXY_HEADERS` | `false`，仅在受信任反向代理覆写 `X-Forwarded-For` 时启用 |
+| `RAG_SESSION_OWNERSHIP_ENABLED` | `true`，基于 HttpOnly Cookie 与 `X-Session-Token` 校验匿名会话归属 |
+| `RAG_SESSION_SECRET` | 可选，会话签名密钥；未设置时首次自动生成并持久化在 `RAG_DATA_DIR` 下 |
 | `RAG_SERVE_FRONTEND` | 设为 `1` 时托管已构建的前端 |
 
 最终上下文片段数由 `RAG_RETRIEVAL_TOP_K` 控制。修改环境配置后重启应用。更换聊天模型不需要重建向量；更换嵌入模型或维度需要独立迁移和验证，不能直接覆盖已有配置记录。

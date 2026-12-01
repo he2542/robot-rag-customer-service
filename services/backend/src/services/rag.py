@@ -17,6 +17,7 @@ from src.history import FileChatMessageHistory
 from src.services.retrieval import InternalKnowledgeRetriever
 
 from .prompts import SYSTEM_PROMPT
+from .telemetry import stage, refused
 
 
 def _parse_rewrite_result(result, query):
@@ -132,6 +133,7 @@ class RagService:
     def stream_answer(self, query: str, session_id: str, *, doc_categories=None, sources=None):
         risk_terms = ("鼓包", "冒烟", "烧焦", "起火", "漏电", "短接", "带电维修", "拆电池")
         if any(term in query for term in risk_terms):
+            refused()
             yield {"sources": []}
             yield {"content": "涉及电池、电气或起火风险，请停止使用和充电，在确保自身安全的前提下远离设备，联系专业售后；不要自行拆修或继续测试。"}
             return
@@ -150,7 +152,8 @@ class RagService:
             window = history[-history_limit:] if history_limit else []
             if window:
                 try:
-                    rewritten = self.query_rewriter.invoke({"query": query, "history": _compact_history(window)})
+                    with stage("rewrite"):
+                        rewritten = self.query_rewriter.invoke({"query": query, "history": _compact_history(window)})
                     retrieval_query, topic_changed, new_topic = _parse_rewrite_result(rewritten, query)
                 except Exception:
                     pass  # Retrieval remains available when rewriting fails.
@@ -160,6 +163,7 @@ class RagService:
         documents = self.retriever.invoke(retrieval_query, **filters)
         yield {"sources": source_items(documents)}
         if not documents:
+            refused()
             yield {"content": "当前内置知识库没有找到可用资料，无法据此确认。请补充型号或问题细节，必要时联系对应品牌售后。"}
             return
         allowed = {f"S{index}" for index in range(1, len(documents) + 1)}

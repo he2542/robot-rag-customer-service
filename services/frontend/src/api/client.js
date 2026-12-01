@@ -1,6 +1,6 @@
 import { readChatStream } from './sse.js'
 
-const apiBase = `${import.meta.env.BASE_URL}api`
+const apiBase = `${(import.meta.env?.BASE_URL || '/')}api`
 
 export const chatApi = {
   async status() {
@@ -12,13 +12,16 @@ export const chatApi = {
     return { available: response.ok, health, knowledge: await knowledgeResponse.json() }
   },
 
-  async stream(question, sessionId, signal, onPayload) {
+  async stream(question, sessionId, signal, onPayload, sessionToken, onToken = () => {}) {
     const response = await fetch(`${apiBase}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(sessionToken ? { 'X-Session-Token': sessionToken } : {}) },
       body: JSON.stringify({ input: question, session_id: sessionId }),
       signal,
     })
+    const token = response.headers.get('X-Session-Token')
+    if (token) onToken(token)
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}))
       throw new Error(typeof payload.detail === 'string' ? payload.detail : `请求失败（${response.status}）`)

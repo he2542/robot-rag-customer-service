@@ -10,7 +10,12 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def ready_knowledge(monkeypatch):
+def ready_knowledge(monkeypatch, tmp_path):
+    global client
+    from src.main import create_app
+    from src import config
+    monkeypatch.setattr(config, "DATA_ROOT", tmp_path)
+    client = TestClient(create_app())
     monkeypatch.setattr(dependencies, "internal_knowledge_status", lambda: {
         "ready": True, "files": [], "chunk_count": 0, "scope_note": "示例资料",
     })
