@@ -1,5 +1,6 @@
 """Query embedding and document adaptation for the managed corpus."""
 import math
+from contextvars import ContextVar
 from threading import Lock
 import psycopg
 from langchain_core.documents import Document
@@ -8,6 +9,10 @@ from .corpus import KNOWLEDGE_BASE, SCOPE_NOTE, load_internal_files
 from src.crud.knowledge import nearest_chunks, chunk_counts, scoped_chunks
 from .keyword import KeywordIndex
 from .rerank import Reranker
+from .metadata import infer_category
+from .keyword import tokenize
+
+_diagnostics = ContextVar("metadata_prefilter_diagnostics", default=None)
 
 
 def as_documents(rows) -> list[Document]:
@@ -44,16 +49,45 @@ class InternalKnowledgeRetriever:
         self._keyword_signature = None
         self._keyword_index = None
 
-    def invoke(self, query: str) -> list[Document]:
-        return self.search(query)
+    @property
+    def diagnostics(self):
+        return dict(_diagnostics.get() or {})
 
-    def search(self, query: str, mode: str | None = None) -> list[Document]:
+    def invoke(self, query: str, **filters) -> list[Document]:
+        return self.search(query, **filters)
+
+    def search(self, query: str, mode: str | None = None, *, doc_categories=None, sources=None) -> list[Document]:
         mode = config.retrieval_mode if mode is None else mode
         if mode not in {"vector", "keyword", "hybrid"}:
             raise ValueError("Unknown retrieval mode")
-        candidates = self.rankings(query, mode)[mode]
+        automatic = (config.metadata_prefilter_enabled and doc_categories is None and sources is None)
+        category = infer_category(query) if automatic else None
+        filters = {key: value for key, value in {
+            "doc_categories": [category] if category else doc_categories, "sources": sources,
+        }.items() if value is not None}
+        diagnostics = {"prefilter_applied": bool(category), "fallback": False,
+                       "category": category, "reason": None, "explicit_filter": bool(filters) and not category}
+        _diagnostics.set(diagnostics)
+        cache = {}
+        candidates = (self.rankings(query, mode, **filters, _embedding_cache=cache)[mode]
+                      if filters else self.rankings(query, mode)[mode])
+        if category:
+            terms = set(tokenize(query))
+            overlap = max((len(terms & set(tokenize(doc.page_content))) / max(len(terms), 1)
+                           for doc in candidates), default=0)
+            reason = ("insufficient_candidates" if len(candidates) < config.retrieval_top_k else
+                      "low_overlap" if overlap < 0.35 else None)
+            if reason:
+                diagnostics.update(fallback=True, reason=reason)
+                candidates = self.rankings(query, mode, _embedding_cache=cache)[mode]
         if mode == "hybrid" and config.rerank_enabled:
             result = self.reranker.rerank(query, candidates)
+            if (category and not diagnostics["fallback"] and result.status == "success"
+                    and (not result.scores or result.scores[0] < max(config.rerank_min_score, 0.5))):
+                diagnostics.update(fallback=True, reason="low_rerank_score")
+                baseline = self.rankings(query, mode, _embedding_cache=cache)[mode]
+                if [doc.id for doc in baseline] != [doc.id for doc in candidates]:
+                    result = self.reranker.rerank(query, baseline)
             if (result.status == "success" and result.scores
                     and config.rerank_min_score > 0
                     and result.scores[0] < config.rerank_min_score):
@@ -61,7 +95,8 @@ class InternalKnowledgeRetriever:
             candidates = result.documents
         return candidates[:config.retrieval_top_k]
 
-    def rankings(self, query: str, mode: str = "hybrid") -> dict[str, list[Document]]:
+    def rankings(self, query: str, mode: str = "hybrid", *, doc_categories=None, sources=None,
+                 _embedding_cache=None) -> dict[str, list[Document]]:
         """Internal diagnostics for evaluation, never exposed as a public route."""
         if mode not in {"vector", "keyword", "hybrid"}:
             raise ValueError("Unknown retrieval mode")
@@ -71,26 +106,32 @@ class InternalKnowledgeRetriever:
             return {"vector": [], "keyword": [], "hybrid": []}
         files = load_internal_files()
         hashes = [file.document_hash for file in files]
-        vector_documents = self._vector_search(query, hashes) if mode != "keyword" else []
-        keyword_documents = self._keyword_search(query, hashes) if mode != "vector" else []
+        filters = {key: value for key, value in {"doc_categories": doc_categories, "sources": sources}.items()
+                   if value is not None}
+        vector_documents = self._vector_search(query, hashes, _embedding_cache, **filters) if mode != "keyword" else []
+        keyword_documents = self._keyword_search(query, hashes, **filters) if mode != "vector" else []
         fused = (reciprocal_rank_fusion([vector_documents, keyword_documents],
                                        config.retrieval_candidate_k * 2, config.retrieval_rrf_k)
                  if mode == "hybrid" else [])
         return {"vector": vector_documents, "keyword": keyword_documents, "hybrid": fused}
 
-    def _vector_search(self, query, hashes):
-        vector = self.embedding.embed_query(query)
+    def _vector_search(self, query, hashes, cache=None, **filters):
+        vector = cache.get("vector") if cache is not None else None
+        if vector is None:
+            vector = self.embedding.embed_query(query)
         if (len(vector) != config.embedding_dimensions
                 or not all(math.isfinite(value) for value in vector) or not any(vector)):
             raise ValueError("查询向量维度或数值无效")
+        if cache is not None:
+            cache["vector"] = vector
         return as_documents(nearest_chunks(hashes, KNOWLEDGE_BASE, vector,
-                                          config.retrieval_candidate_k))
+                                          config.retrieval_candidate_k, **filters))
 
-    def _keyword_search(self, query, hashes):
+    def _keyword_search(self, query, hashes, **filters):
         # Query the database each time: an import completing under unchanged file
         # hashes must invalidate a previously empty/partial cached index too.
-        rows = scoped_chunks(hashes, KNOWLEDGE_BASE)
-        signature = tuple((str(row[3]), row[0]) for row in rows)
+        rows = scoped_chunks(hashes, KNOWLEDGE_BASE, **filters)
+        signature = tuple((str(row[3]), row[0], repr(row[1])) for row in rows)
         with self._keyword_lock:
             if signature != self._keyword_signature:
                 self._keyword_index = KeywordIndex(as_documents(rows))

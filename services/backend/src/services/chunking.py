@@ -5,7 +5,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from src import config
 
 
-def split_knowledge(text: str, filename: str) -> list[str]:
+def split_knowledge(text: str, filename: str, *, metadata_out: list | None = None) -> list[str]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=config.chunk_size, chunk_overlap=config.chunk_overlap,
         separators=["\n\n", "\n", "。", ".", " ", ""], length_function=len,
@@ -43,5 +43,9 @@ def split_knowledge(text: str, filename: str) -> list[str]:
     for heading, entry in entries:
         prefix = f"[来源：{filename}" + (f" | 分类：{heading}" if heading else "") + "]\n"
         parts = splitter.split_text(entry) if len(entry) > config.chunk_size else [entry]
-        chunks.extend(prefix + part for part in parts if part.strip())
+        texts = [prefix + part for part in parts if part.strip()]
+        chunks.extend(texts)
+        if metadata_out is not None:
+            from .metadata import structured_metadata
+            metadata_out.extend(dict(structured_metadata(prefix + entry, filename)) for _ in texts)
     return chunks

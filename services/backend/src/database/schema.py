@@ -42,3 +42,7 @@ def init_database():
         connection.execute("""
             CREATE INDEX IF NOT EXISTS rag_chunks_document_hash ON rag_chunks (document_hash)
         """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS rag_chunks_metadata_gin
+            ON rag_chunks USING gin (metadata jsonb_path_ops)
+        """)

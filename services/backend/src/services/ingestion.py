@@ -26,7 +26,8 @@ class KnowledgeBaseService:
                          else hashlib.sha256(data.encode("utf-8")).hexdigest())
         if document_exists(document_hash):
             return "[跳过]，内容已存在知识库中"
-        chunks = split_knowledge(data, filename)
+        chunk_metadata = []
+        chunks = split_knowledge(data, filename, metadata_out=chunk_metadata)
         vectors = []
         # text-embedding-v4 accepts up to 10 texts per request.
         for offset in range(0, len(chunks), 10):
@@ -41,7 +42,8 @@ class KnowledgeBaseService:
         }
         if internal:
             metadata["knowledge_base"] = KNOWLEDGE_BASE
-        inserted = insert_document(document_hash, filename, chunks, vectors, metadata)
+        inserted = insert_document(document_hash, filename, chunks, vectors, metadata,
+                                   chunk_metadata=chunk_metadata)
         return "[成功]内容已经成功载入向量库" if inserted else "[跳过]，内容已存在知识库中"
 
     def upload_text(self, data: str, filename: str) -> str:

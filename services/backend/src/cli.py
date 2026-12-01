@@ -36,9 +36,19 @@ def main(argv=None) -> int:
     importer = commands.add_parser("import-knowledge", help="预览或导入内部 TXT")
     importer.add_argument("--apply", action="store_true", help="调用嵌入模型并写入已初始化的数据库")
     commands.add_parser("init-db", help="显式初始化业务表，需先启用 pgvector")
+    backfill = commands.add_parser("backfill-metadata", help="预览当前版本元数据回填")
+    backfill.add_argument("--apply", action="store_true", help="仅更新元数据，不调用模型")
     args = parser.parse_args(argv)
     if args.command == "import-knowledge":
         return import_knowledge(args.apply)
+    if args.command == "backfill-metadata":
+        from src.services.metadata import backfill_metadata
+        try:
+            print(json.dumps(backfill_metadata(apply=args.apply), ensure_ascii=False))
+            return 0
+        except Exception as exc:
+            print(f"回填失败（{type(exc).__name__}），请核对数据库与资料配置。")
+            return 1
     try:
         init_database()
     except Exception as exc:

@@ -129,7 +129,7 @@ class RagService:
             chain, history_factory, input_messages_key="input", history_messages_key="history",
         )
 
-    def stream_answer(self, query: str, session_id: str):
+    def stream_answer(self, query: str, session_id: str, *, doc_categories=None, sources=None):
         risk_terms = ("鼓包", "冒烟", "烧焦", "起火", "漏电", "短接", "带电维修", "拆电池")
         if any(term in query for term in risk_terms):
             yield {"sources": []}
@@ -154,7 +154,10 @@ class RagService:
                     retrieval_query, topic_changed, new_topic = _parse_rewrite_result(rewritten, query)
                 except Exception:
                     pass  # Retrieval remains available when rewriting fails.
-        documents = self.retriever.invoke(retrieval_query)
+        filters = {key: value for key, value in {
+            "doc_categories": doc_categories, "sources": sources,
+        }.items() if value is not None}
+        documents = self.retriever.invoke(retrieval_query, **filters)
         yield {"sources": source_items(documents)}
         if not documents:
             yield {"content": "当前内置知识库没有找到可用资料，无法据此确认。请补充型号或问题细节，必要时联系对应品牌售后。"}

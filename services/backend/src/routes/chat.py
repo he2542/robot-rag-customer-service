@@ -25,7 +25,10 @@ def chat(request: ChatRequest, factory: Callable[[], RagService] = Depends(get_r
 
     def stream() -> Iterator[str]:
         try:
-            for payload in factory().stream_answer(query, request.session_id):
+            filters = {key: value for key, value in {
+                "doc_categories": request.doc_categories, "sources": request.sources,
+            }.items() if value is not None}
+            for payload in factory().stream_answer(query, request.session_id, **filters):
                 yield sse_event(payload)
             yield sse_event("[DONE]")
         except Exception as exc:

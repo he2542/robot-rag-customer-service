@@ -16,7 +16,7 @@ from src.services.ingestion import KnowledgeBaseService
 from src.services.retrieval import InternalKnowledgeRetriever
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(
-    not os.environ.get("RAG_RUN_DB_TESTS"), reason="requires an isolated test database"
+    os.environ.get("RAG_RUN_DB_TESTS") != "1", reason="requires an isolated test database"
 )]
 
 
@@ -52,6 +52,41 @@ def counts():
         ).fetchone()
 
 
+def test_metadata_gin_backfill_and_sql_filters(tmp_path, monkeypatch):
+    from src.services.metadata import backfill_metadata
+    from src.services.corpus import load_internal_files, KNOWLEDGE_BASE
+    monkeypatch.setattr(config, 'INTERNAL_KNOWLEDGE_DIR', tmp_path)
+    for name in ('维护保养.txt', '故障排除.txt'):
+        (tmp_path / name).write_text('### 测试小节\n1. 电池维护资料。', encoding='utf-8')
+    files = load_internal_files()
+    service = KnowledgeBaseService(StubEmbeddings())
+    for file in files:
+        service.upload_by_str(file.text, file.filename, internal=True)
+    with database.connect() as connection:
+        before = connection.execute('SELECT id, content, embedding::text, metadata FROM rag_chunks ORDER BY id').fetchall()
+        connection.execute("UPDATE rag_chunks SET metadata = metadata - 'doc_category' - 'section_title' - 'item_number'")
+    init_database()
+    with database.connect() as connection:
+        index = connection.execute("SELECT indexdef FROM pg_indexes WHERE indexname = %s",
+                                   ('rag_chunks_metadata_gin',)).fetchone()
+        assert 'gin (metadata jsonb_path_ops)' in index[0]
+    assert backfill_metadata(apply=True)['updated'] == 2
+    assert backfill_metadata(apply=True)['updated'] == 0
+    with database.connect() as connection:
+        after = connection.execute('SELECT id, content, embedding::text, metadata FROM rag_chunks ORDER BY id').fetchall()
+    assert before == after
+    hashes = [file.document_hash for file in files]
+    for categories, sources, expected in [(['maintenance'], None, 1), (None, ['故障排除.txt'], 1),
+                                           (['maintenance'], ['故障排除.txt'], 0), ([], None, 0),
+                                           (None, None, 2)]:
+        filters = dict(doc_categories=categories, sources=sources)
+        rows = repository.nearest_chunks(hashes, KNOWLEDGE_BASE, StubEmbeddings().embed_query('电池'), 6, **filters)
+        assert len(rows) == expected
+        assert len(repository.scoped_chunks(hashes, KNOWLEDGE_BASE, **filters)) == expected
+        assert all(categories is None or row[1]['doc_category'] in categories for row in rows)
+        assert all(sources is None or row[1]['source'] in sources for row in rows)
+
+
 def test_upload_retrieve_and_deduplicate(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INTERNAL_KNOWLEDGE_DIR", tmp_path)
     (tmp_path / "电池.txt").write_text("电池保修一年。", encoding="utf-8")
@@ -75,6 +110,25 @@ def test_embedding_failure_does_not_leave_dedup_record():
         KnowledgeBaseService(FailedEmbeddings()).upload_by_str("电池资料", "test.txt")
     assert counts() == (0, 0)
     assert "成功" in KnowledgeBaseService(StubEmbeddings()).upload_by_str("电池资料", "test.txt")
+
+
+def test_metadata_backfill_excludes_superseded_versions_and_uploads(tmp_path, monkeypatch):
+    from src.services.metadata import backfill_metadata
+    monkeypatch.setattr(config, 'INTERNAL_KNOWLEDGE_DIR', tmp_path)
+    path = tmp_path / '维护保养.txt'
+    service = KnowledgeBaseService(StubEmbeddings())
+    path.write_text('1. 旧版电池资料', encoding='utf-8')
+    service.upload_by_str(path.read_text(encoding='utf-8'), path.name, internal=True)
+    path.write_text('1. 新版电池资料', encoding='utf-8')
+    service.upload_by_str(path.read_text(encoding='utf-8'), path.name, internal=True)
+    service.upload_by_str('1. 自定义资料', '上传.txt')
+    with database.connect() as connection:
+        connection.execute("UPDATE rag_chunks SET metadata = metadata - 'doc_category' - 'section_title' - 'item_number'")
+    assert backfill_metadata(apply=True) == {'scanned': 1, 'pending': 1, 'updated': 1}
+    with database.connect() as connection:
+        rows = connection.execute('SELECT content, metadata FROM rag_chunks').fetchall()
+    assert sum('doc_category' in row[1] for row in rows) == 1
+    assert all('doc_category' not in meta for content, meta in rows if '新版' not in content)
 
 
 def test_database_failure_rolls_back_document_and_chunks():

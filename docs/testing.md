@@ -26,6 +26,8 @@ python -m pytest tests/test_internal_rag.py tests/test_rerank.py tests/test_api.
 
 设置 `DATABASE_URL` 指向该测试库，并设置 `RAG_RUN_DB_TESTS=1`，再执行 `python -m pytest -q`。
 
+1.3 元数据专项数据库验收：在 `services/backend` 执行 `python -m pytest tests/test_postgres.py -q -m integration`。用例覆盖 GIN 索引幂等创建、当前版本元数据回填与重复执行、向量及文本保持、分类/来源的组合过滤和空数组语义。只有 `RAG_RUN_DB_TESTS=1` 才启用，夹具在连接前检查一次性测试库白名单。
+
 **测试夹具会清空目标库的知识表，禁止使用开发业务库或生产库。** 测试验证事务回滚、并发去重、向量兼容性，以及三种检索模式下的旧上传和旧版本隔离。CI 在独立 PostgreSQL 服务中运行。
 
 ## 前端测试
