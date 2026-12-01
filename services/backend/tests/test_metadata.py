@@ -100,9 +100,11 @@ def test_conservative_intent(query, expected):
     assert metadata.infer_category(query) == expected
 
 
+@pytest.mark.parametrize('backend', ['memory', 'postgres'])
 @pytest.mark.parametrize('mode', ['vector', 'keyword', 'hybrid'])
 @pytest.mark.parametrize('kind', ['few', 'low', 'narrowed'])
-def test_auto_prefilter_skips_baseline_when_confident_and_falls_back_when_weak(monkeypatch, mode, kind):
+def test_auto_prefilter_skips_baseline_when_confident_and_falls_back_when_weak(monkeypatch, mode, kind, backend):
+    monkeypatch.setattr(config, "sparse_backend", backend)
     monkeypatch.setattr(config, 'retrieval_top_k', 2)
     monkeypatch.setattr(config, 'rerank_enabled', False)
     monkeypatch.setattr(config, 'metadata_prefilter_enabled', True)
@@ -116,6 +118,7 @@ def test_auto_prefilter_skips_baseline_when_confident_and_falls_back_when_weak(m
         queries.append(filters)
         return selected if filters else baseline
     monkeypatch.setattr(retrieval, 'nearest_chunks', read)
+    monkeypatch.setattr(retrieval, 'search_sparse_chunks', read)
     monkeypatch.setattr(retrieval, 'scoped_chunks', read)
     class Embedding:
         calls = 0

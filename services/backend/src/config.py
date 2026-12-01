@@ -25,7 +25,14 @@ chunk_overlap = 100
 retrieval_top_k = int(os.environ.get("RAG_RETRIEVAL_TOP_K", "6"))
 if not 1 <= retrieval_top_k <= 20:
     raise ValueError("RAG_RETRIEVAL_TOP_K must be between 1 and 20")
+sparse_backend = os.environ.get("RAG_SPARSE_BACKEND", "postgres")
+if sparse_backend not in {"postgres", "memory"}:
+    raise ValueError("RAG_SPARSE_BACKEND must be postgres or memory")
 retrieval_mode = os.environ.get("RAG_RETRIEVAL_MODE", "hybrid")
+_query_expansion = os.environ.get("RAG_QUERY_EXPANSION_ENABLED", "true").lower()
+if _query_expansion not in {"true", "false", "1", "0"}:
+    raise ValueError("RAG_QUERY_EXPANSION_ENABLED must be true, false, 1 or 0")
+query_expansion_enabled = _query_expansion in {"true", "1"}
 _metadata_prefilter = os.environ.get("RAG_METADATA_PREFILTER_ENABLED", "true").lower()
 if _metadata_prefilter not in {"true", "false"}:
     raise ValueError("RAG_METADATA_PREFILTER_ENABLED must be true or false")
@@ -57,3 +64,18 @@ chat_model_name = os.environ.get("CHAT_MODEL", "qwen-plus")
 def model_configured() -> bool:
     key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
     return bool(key and key != "your_dashscope_api_key_here")
+
+
+def _ops_bool(name, default):
+    value = os.environ.get(name, default).lower()
+    if value not in {"true", "false", "1", "0"}:
+        raise ValueError(name + " must be true, false, 1 or 0")
+    return value in {"true", "1"}
+
+rate_limit_requests = int(os.environ.get("RAG_RATE_LIMIT_REQUESTS", "20"))
+rate_limit_window_seconds = int(os.environ.get("RAG_RATE_LIMIT_WINDOW_SECONDS", "60"))
+if rate_limit_requests < 0 or rate_limit_window_seconds <= 0:
+    raise ValueError("Invalid rate limit settings")
+trust_proxy_headers = _ops_bool("RAG_TRUST_PROXY_HEADERS", "false")
+session_ownership_enabled = _ops_bool("RAG_SESSION_OWNERSHIP_ENABLED", "true")
+session_secret = os.environ.get("RAG_SESSION_SECRET") or None

@@ -1,24 +1,9 @@
 """Chinese BM25 over a single, version-scoped snapshot of database chunks."""
-import re
-import unicodedata
-
-import jieba
 from langchain_core.documents import Document
 from rank_bm25 import BM25Okapi
 
 
-_PARTS = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+")
-_STOPWORDS = frozenset({"的", "了", "呢", "吗", "呀", "啊", "我", "你", "我们", "请", "一下",
-                        "怎么", "如何", "为什么", "什么", "是否", "有没有", "一个"})
-
-
-def tokenize(text: str) -> list[str]:
-    text = unicodedata.normalize("NFKC", text).casefold()
-    tokens = []
-    for part in _PARTS.findall(text):
-        words = jieba.lcut_for_search(part, HMM=False) if part[0] >= "\u3400" else [part]
-        tokens.extend(word for word in words if word.strip() and word not in _STOPWORDS)
-    return tokens
+from src.text import tokenize, sparse_document_text, sparse_query_tokens
 
 
 class KeywordIndex:

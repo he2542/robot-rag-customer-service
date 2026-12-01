@@ -32,7 +32,8 @@ def init_database():
                 document_hash text NOT NULL REFERENCES rag_documents(document_hash) ON DELETE CASCADE,
                 content text NOT NULL,
                 embedding vector({config.embedding_dimensions}) NOT NULL,
-                metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb
+                metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+                search_vector tsvector NOT NULL DEFAULT ''::tsvector
             )
         """)
         connection.execute("""
@@ -46,3 +47,11 @@ def init_database():
             CREATE INDEX IF NOT EXISTS rag_chunks_metadata_gin
             ON rag_chunks USING gin (metadata jsonb_path_ops)
         """)
+        connection.execute(
+            "ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS "
+            "search_vector tsvector NOT NULL DEFAULT ''::tsvector"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS rag_chunks_search_vector_gin "
+            "ON rag_chunks USING gin (search_vector)"
+        )

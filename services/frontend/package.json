@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/sse.test.js tests/chat.test.js"
+    "test": "node --test tests/sse.test.js tests/chat.test.js tests/ops.test.js"
   },
   "dependencies": {
     "vue": "^3.5.13"

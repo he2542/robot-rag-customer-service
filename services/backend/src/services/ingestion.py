@@ -10,6 +10,7 @@ from src.database.connection import check_embedding_configuration
 from src.crud.knowledge import document_exists, insert_document
 from .corpus import KNOWLEDGE_BASE, internal_document_hash
 from .chunking import split_knowledge
+from .keyword import sparse_document_text
 
 
 class KnowledgeBaseService:
@@ -43,7 +44,8 @@ class KnowledgeBaseService:
         if internal:
             metadata["knowledge_base"] = KNOWLEDGE_BASE
         inserted = insert_document(document_hash, filename, chunks, vectors, metadata,
-                                   chunk_metadata=chunk_metadata)
+                                   chunk_metadata=chunk_metadata,
+                                   sparse_texts=[sparse_document_text(text) for text in chunks])
         return "[成功]内容已经成功载入向量库" if inserted else "[跳过]，内容已存在知识库中"
 
     def upload_text(self, data: str, filename: str) -> str:

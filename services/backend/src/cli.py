@@ -38,7 +38,17 @@ def main(argv=None) -> int:
     commands.add_parser("init-db", help="显式初始化业务表，需先启用 pgvector")
     backfill = commands.add_parser("backfill-metadata", help="预览当前版本元数据回填")
     backfill.add_argument("--apply", action="store_true", help="仅更新元数据，不调用模型")
+    sparse = commands.add_parser("backfill-sparse-index", help="预览全文索引回填（全部存量切片）")
+    sparse.add_argument("--apply", action="store_true", help="仅更新全文索引，不调用模型")
     args = parser.parse_args(argv)
+    if args.command == "backfill-sparse-index":
+        from src.crud.knowledge import backfill_sparse_index
+        try:
+            print(json.dumps(backfill_sparse_index(apply=args.apply), ensure_ascii=False))
+            return 0
+        except Exception as exc:
+            print(f"稀疏索引回填失败（{type(exc).__name__}），请先执行 init-db 并核对数据库配置。")
+            return 1
     if args.command == "import-knowledge":
         return import_knowledge(args.apply)
     if args.command == "backfill-metadata":

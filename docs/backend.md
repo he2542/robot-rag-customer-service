@@ -21,10 +21,16 @@
 | `RAG_RETRIEVAL_TOP_K` | `6`，最终片段数，范围 1—20 |
 | `RAG_RETRIEVAL_CANDIDATES` | `10`，每路候选数，至少为 TOP_K，最大 100 |
 | `RAG_RRF_K` | `60`，RRF 正整数平滑常数 |
+| `RAG_QUERY_EXPANSION_ENABLED` | `true`，本地口语术语桥接；接受 `true/false/1/0`，`0` 关闭 |
 | `RAG_RERANK_ENABLED` | `false`，设为 `true` 为 hybrid 模式启用精排 |
 | `RAG_RERANK_MODEL` | `qwen3-rerank`，已验证的排序模型 |
 | `RAG_RERANK_TIMEOUT` | `3` 秒，HTTP 阶段超时，范围大于 0 且不超过 30 |
 | `RAG_RERANK_URL` | 默认北京地域 DashScope 原生文本排序接口；须与密钥地域匹配 |
+| `RAG_RATE_LIMIT_REQUESTS` | `20`，单窗口允许的 `/api/chat` 请求数；`0` 关闭限流 |
+| `RAG_RATE_LIMIT_WINDOW_SECONDS` | `60`，滑动限流窗口秒数，正整数 |
+| `RAG_TRUST_PROXY_HEADERS` | `false`，仅在受信任反向代理覆写 `X-Forwarded-For` 时启用 |
+| `RAG_SESSION_OWNERSHIP_ENABLED` | `true`，基于 HttpOnly Cookie 与 `X-Session-Token` 校验匿名会话归属 |
+| `RAG_SESSION_SECRET` | 可选，会话签名密钥；未设置时首次自动生成并持久化在 `RAG_DATA_DIR` 下 |
 | `RAG_SERVE_FRONTEND` | 设为 `1` 时托管已构建的前端 |
 
 最终上下文片段数由 `RAG_RETRIEVAL_TOP_K` 控制。修改环境配置后重启应用。更换聊天模型不需要重建向量；更换嵌入模型或维度需要独立迁移和验证，不能直接覆盖已有配置记录。
@@ -100,9 +106,17 @@ human：本轮问题和参考资料组成的 JSON
 
 ## 检索模式
 
-`hybrid` 将向量与中文 BM25 的排名通过等权 RRF 融合；`vector` 保留纯向量模式，`keyword` 用于单独比较 BM25。两路均从数据库读取当前有效资料，按 UUID 去重。无关键词匹配时不凑足候选；系统故障沿用错误通道，不静默当作低相关性。
+`hybrid` 将向量与稀疏检索的排名通过等权 RRF 融合；`vector` 保留纯向量模式，`keyword` 用于单独比较稀疏检索。两路均从数据库读取当前有效资料，按 UUID 去重。无关键词匹配时不凑足候选；系统故障沿用错误通道，不静默当作低相关性。
 
 实现见 `src/services/retrieval.py` 和 `src/services/keyword.py`，方法见 [混合检索设计](specs/hybrid-retrieval_design.md)，验证见 [测试](testing.md)。
+
+口语术语桥接由 `src/services/query_expansion.py` 的固定词表完成，覆盖回充、轮组、出水、吸尘、配网、缠绕、碰撞、噪音、沿边、越障、建图及选购表达。目标词直接采用内置语料中的“充电座、回充传感器、出水管、尘盒、WiFi、2.4G”等用词。仅明确短语命中才补词；原问包含任一映射规范词时整句保持原样。这一保守策略保护标准术语问法，也使重复扩展幂等。按词表顺序去重，最多补充 6 词。
+
+`keyword` 保留原问稀疏路，并加入“原问 + 桥接词”的稀疏路；`hybrid` 同时保留原问向量路。各路最多取 `RAG_RETRIEVAL_CANDIDATES` 条，原问每路权重为 1，桥接路为 0.5，按 `weight / (RAG_RRF_K + rank)` 求和、按片段 ID 去重；keyword 融合候选上限为两路之和，hybrid 维持原有两倍候选上限。0.5 使桥接证据补充候选，并提升多路共同命中的片段，同时降低单独桥接命中的优先级。原问没有明确命中时不执行额外稀疏查询；`vector` 完全跳过桥接。memory 两路共用同一索引快照与一次读库；postgres 两路各执行一次带过滤的索引查询，不增加 Embedding、LLM 或精排调用次数。映射不作故障诊断，也不改变资料、切块、向量空间及提示词。
+
+分类推断与 overlap 覆盖率始终使用原问，显式过滤同时约束两路稀疏查询；自动回退复用原问向量，继续应用同一桥接规则。`diagnostics` 增加 `query_expanded` 与 `expansion_terms`，每次 search 重置；精排与生成均接收原有问题，不接收拼接词。多轮对话原有的独立问题改写流程保持原样。
+
+运行 `python -m evaluation.query_expansion` 可离线复现 810 切片上固定 12 条口语样本与原有 24 题的稀疏路 对比，输出参数、证据锚点、完整候选和逐题排名；无需数据库或 API。相关测试见 `tests/test_query_expansion.py`。固定样本的命中率衡量指定证据召回，真实向量混合检索与最终回答质量需单独评测。
 
 ## 模型精排
 
@@ -123,3 +137,24 @@ human：本轮问题和参考资料组成的 JSON
 `RAG_RETRIEVAL_TOP_K` 默认 6，范围 1..20，且不得超过 `RAG_RETRIEVAL_CANDIDATES`（最大 100）。使用 ChatTongyi 时，有历史的追问会额外调用一次模型改写检索问句；首轮不调用改写，改写失败使用原问题。回答和历史仍保留用户原始问题。替代模型默认不启用改写，可通过构造参数 `query_rewriter` 注入接受 `query`、`history` 并返回字符串的 Runnable。
 
 数据库连接池按需创建，进程退出释放，也可调用 `close_pool()` 主动关闭。历史文件采用同目录临时文件原子替换，保留最近 40 条消息；同一会话应顺序发送，原子替换不合并并发写入。
+
+
+### PostgreSQL 持久化稀疏索引（Phase 2.2）
+
+`RAG_SPARSE_BACKEND=postgres` 为默认值，另支持 `memory`，其他值在配置加载时报错。postgres 使用 PostgreSQL 17 原生 `tsvector` 与 GIN，无需新增扩展；memory 保留不可变中文 BM25，供离线验证与 A/B 比较。两者排序算法不同，应使用同一题集比较召回与延迟。
+
+升级存量数据库时，在后端目录显式执行：
+
+```bash
+python -m src.cli init-db
+python -m src.cli backfill-sparse-index
+python -m src.cli backfill-sparse-index --apply
+```
+
+`init-db` 幂等增加 `search_vector tsvector NOT NULL DEFAULT ''::tsvector` 和 `rag_chunks_search_vector_gin`，应用启动不执行 DDL。新导入同步写入索引；旧切片在回填前不会命中全文检索。回填扫描全部存量切片（含历史版本与上传），以 UUID 游标分批读取，逐批比较实际向量，单事务只更新变化项；dry-run 输出 scanned/pending/updated 且不写入。重复 apply 的 updated 为 0；无有效词元的空向量同样可幂等处理。回填不调用任何模型，不改内容、向量或元数据。调整分词或停用词后重新回填。
+
+分词实现位于纯文本模块 `src/text.py`，由 `services/keyword.py` 重新导出：NFKC、casefold、jieba 搜索分词（HMM=False）与去停用词。文档保留词频，查询去重；统一 `to_tsvector('simple', ...)`，标题和正文采用相同权重。CRUD 仅依赖该纯文本模块，不依赖 services、routes 或 schemas。
+
+SQL 将词元列表绑定为 `text[]`，逐词经 `plainto_tsquery('simple', t)` 安全解析并忽略 `numnode=0` 的空项，原始用户输入不拼入 SQL 或查询语法。资料哈希、知识库、分类/来源与 `c.search_vector @@ q_terms.tq` 在同一条 SQL 中下推，通过窗口函数计算词项在当前授权范围内的文档频次 `df` 与 BM25 风格 IDF 权重 `ln(1 + (N - df + 0.5) / (df + 0.5))`，再与 `ts_rank(c.search_vector, q_terms.tq, 1)` 相乘累加排序、以 `id` 升序兜底。两个 GIN 索引（元数据与全文）均可直接参与索引扫描，postgres 请求不再读取 `scoped_chunks` 或构建内存 `KeywordIndex`。
+
+桥接保留原问路权重 1、扩展路权重 0.5；分类回退与原问 overlap、精排逻辑沿用原策略，不增加模型调用。diagnostics 新增 sparse_backend，其余字段保留。数据库失败沿错误通道传播，切换 memory 需显式配置。

@@ -14,6 +14,8 @@ export function createChatStore({ api, storage = globalThis.localStorage,
   const loading = ref(false)
   const sessionId = storage.getItem(sessionKey) || createId()
   storage.setItem(sessionKey, sessionId)
+  const tokenKey = 'robot-internal-session-token'
+  let sessionToken = storage.getItem(tokenKey) || ''
   let controller
 
   async function initialize() {
@@ -46,6 +48,9 @@ export function createChatStore({ api, storage = globalThis.localStorage,
         if (Array.isArray(payload.sources)) current.sources = payload.sources
         if (typeof payload.content === 'string') current.content += payload.content
         await onUpdate()
+      }, sessionToken, (token) => {
+        sessionToken = token
+        storage.setItem(tokenKey, token)
       })
     } catch (error) {
       messages.value[answerIndex].content += `\n\n本次回答未完成：${error.message}`

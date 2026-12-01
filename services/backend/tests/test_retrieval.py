@@ -117,3 +117,9 @@ def test_invalid_embedding_never_reaches_sql(corpus, monkeypatch, vector):
     monkeypatch.setattr(retrieval, "nearest_chunks", must_not_query)
     with pytest.raises(ValueError, match="查询向量"):
         retrieval.InternalKnowledgeRetriever(embedding).search("电池", "vector")
+
+
+@pytest.fixture(autouse=True)
+def memory_sparse_backend(monkeypatch):
+    # These tests exercise immutable BM25 snapshots and their read counts.
+    monkeypatch.setattr(config, "sparse_backend", "memory")
