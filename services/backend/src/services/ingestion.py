@@ -3,7 +3,7 @@
 import hashlib
 from datetime import datetime, timezone
 
-from langchain_community.embeddings import DashScopeEmbeddings
+from .dashscope_client import DashScopeEmbeddingClient
 
 from src import config
 from src.database.connection import check_embedding_configuration
@@ -16,9 +16,7 @@ from .keyword import sparse_document_text
 class KnowledgeBaseService:
     def __init__(self, embedding=None):
         check_embedding_configuration()
-        self.embedding = embedding if embedding is not None else DashScopeEmbeddings(
-            model=config.embedding_model_name
-        )
+        self.embedding = embedding if embedding is not None else DashScopeEmbeddingClient()
 
     def upload_by_str(self, data: str, filename: str, *, internal: bool = False) -> str:
         if not data.strip():

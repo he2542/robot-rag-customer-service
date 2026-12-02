@@ -186,7 +186,7 @@ def test_overlap_remains_based_on_original_query(retriever, monkeypatch):
 
 
 def test_generation_receives_original_question(retriever):
-    from langchain_core.chat_history import InMemoryChatMessageHistory
+    from tests.memory_history import MemoryHistory
     from langchain_core.runnables import RunnableLambda
     from src.services.rag import RagService
     import json
@@ -195,7 +195,7 @@ def test_generation_receives_original_question(retriever):
     def model(prompt):
         payloads.append(json.loads(prompt.to_messages()[-1].content))
         return "回答[S1]"
-    service = RagService(instance, RunnableLambda(model), lambda _: InMemoryChatMessageHistory())
+    service = RagService(instance, RunnableLambda(model), lambda _: MemoryHistory())
     list(service.stream_answer("回不去底座", "expansion"))
     assert payloads[0]["question"] == "回不去底座"
     assert instance.diagnostics["query_expanded"]

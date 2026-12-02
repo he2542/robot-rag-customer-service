@@ -26,3 +26,8 @@ def sparse_document_text(text: str) -> str:
 def sparse_query_tokens(query: str) -> list[str]:
     """Use the identical tokenizer, removing redundant OR operands only."""
     return list(dict.fromkeys(tokenize(query)))
+
+
+def warm_tokenizer() -> None:
+    """Initialize the shared dictionary; jieba initialization is idempotent."""
+    jieba.initialize()

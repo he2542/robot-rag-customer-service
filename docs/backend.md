@@ -158,3 +158,13 @@ python -m src.cli backfill-sparse-index --apply
 SQL 将词元列表绑定为 `text[]`，逐词经 `plainto_tsquery('simple', t)` 安全解析并忽略 `numnode=0` 的空项，原始用户输入不拼入 SQL 或查询语法。资料哈希、知识库、分类/来源与 `c.search_vector @@ q_terms.tq` 在同一条 SQL 中下推，通过窗口函数计算词项在当前授权范围内的文档频次 `df` 与 BM25 风格 IDF 权重 `ln(1 + (N - df + 0.5) / (df + 0.5))`，再与 `ts_rank(c.search_vector, q_terms.tq, 1)` 相乘累加排序、以 `id` 升序兜底。两个 GIN 索引（元数据与全文）均可直接参与索引扫描，postgres 请求不再读取 `scoped_chunks` 或构建内存 `KeywordIndex`。
 
 桥接保留原问路权重 1、扩展路权重 0.5；分类回退与原问 overlap、精排逻辑沿用原策略，不增加模型调用。diagnostics 新增 sparse_backend，其余字段保留。数据库失败沿错误通道传播，切换 memory 需显式配置。
+# 原生流式客户端与启动预热
+
+对话通过复用连接池的 `httpx.Client` 调用 DashScope OpenAI 兼容接口，逐行解析 SSE 并立即输出 `delta.content`；启用 `stream=true`、`enable_thinking=false`，输出上限 1024 tokens。连接超时 5 秒、读取超时 60 秒，仅连接失败最多重试一次，已开始的流不重放。可通过 `RAG_CHAT_URL` 指定可信 HTTPS 端点，端点禁止用户凭据、查询参数和片段，重定向关闭。协议依据见 [DashScope 流式输出文档](https://www.alibabacloud.com/help/en/model-studio/stream)。
+
+多轮改写使用同一客户端的非流式 `invoke()`。生成消息保留系统提示词、话题历史窗口与本轮 JSON 资料；引用跨块过滤，历史保存原始回答。正常完成后写入一对用户/助手消息并更新话题状态；异常或上游缺少 `[DONE]` 时不保存残缺对话。
+
+Embedding 继续使用一方 `dashscope.TextEmbedding.call`，保留模型、维度及 query/document 文本类型，每批最多 10 条，不改变文本或重建现有向量。应用启动 lifespan 通过 `warm_tokenizer()` 初始化 jieba 词典，重复调用复用已加载词典。`langchain-community` 仍供已有评测脚本使用；应用生成与导入路径已移除其适配器。SDK 顶层额外导入的未使用 Assistants API 弃用提示在导入处按精确消息过滤，其他警告继续报告。
+
+专项离线测试验证增量消费、历史完整性与配置兼容；部署后的真实 TTFT、网络与服务端生成耗时需另行测量。
+

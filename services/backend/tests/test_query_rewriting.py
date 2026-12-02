@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from langchain_core.chat_history import InMemoryChatMessageHistory
+from tests.memory_history import MemoryHistory
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
@@ -12,7 +12,7 @@ from src.services.rag import RagService, _compact_history, _parse_rewrite_result
 @pytest.mark.parametrize("result", [
     " 扫地机器人滤网怎么清洗？ ", "", "   ", "超长回答" * 40, RuntimeError("unavailable")])
 def test_rewrite_only_followups_and_preserve_original_history(result):
-    history = InMemoryChatMessageHistory()
+    history = MemoryHistory()
     queries, calls = [], []
 
     class Retriever:
@@ -44,7 +44,7 @@ def test_rewrite_only_followups_and_preserve_original_history(result):
 
 
 def test_rewriter_receives_only_recent_messages():
-    history = InMemoryChatMessageHistory(messages=[HumanMessage(content=str(i)) for i in range(20)])
+    history = MemoryHistory(messages=[HumanMessage(content=str(i)) for i in range(20)])
     calls = []
 
     class EmptyRetriever:
@@ -73,7 +73,7 @@ def test_parse_rewrite_result_handles_json_fences_and_fallbacks(raw, expected):
 
 
 def test_topic_switch_isolates_generation_and_followup_window():
-    history = InMemoryChatMessageHistory()
+    history = MemoryHistory()
     rewrite_histories, gen_histories, queries = [], [], []
     rewrite_plan = iter([
         json.dumps({"topic_changed": False, "topic": "主刷维护", "query": "主刷多久清理一次？"}, ensure_ascii=False),
@@ -118,7 +118,7 @@ def test_topic_switch_isolates_generation_and_followup_window():
 
 
 def test_empty_retrieval_refusal_preserves_existing_topic_state():
-    history = InMemoryChatMessageHistory()
+    history = MemoryHistory()
     rewrite_histories = []
     rewrite_plan = iter([
         json.dumps({"topic_changed": True, "topic": "无关", "query": "今天北京天气怎么样？"}, ensure_ascii=False),

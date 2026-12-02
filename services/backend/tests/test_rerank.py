@@ -151,12 +151,13 @@ def test_generation_and_public_sources_use_final_reranked_documents(monkeypatch)
     service = RagService(retriever, RunnableLambda(lambda _: "unused"))
     captured = []
     class Chain:
-        def stream(self, value, config):
-            captured.extend(value["documents"])
+        def stream(self, value):
+            import json
+            captured.extend(json.loads(value.to_messages()[-1].content)["references"])
             yield "回答[S1]"
-    service.chain = Chain()
+    service.chat_model = Chain()
     events = list(service.stream_answer("普通问题", "test"))
-    assert [d.id for d in captured] == ["5", "4", "3", "2"]
+    assert [d["filename"] for d in captured] == ["资料5.txt", "资料4.txt", "资料3.txt", "资料2.txt"]
     assert events[0]["sources"][0] == {"id": "S1", "filename": "资料5.txt", "chunk_index": 5, "excerpt": "原文 5"}
 
 

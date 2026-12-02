@@ -1,6 +1,6 @@
 import json
 
-from langchain_core.chat_history import InMemoryChatMessageHistory
+from tests.memory_history import MemoryHistory
 from langchain_core.documents import Document
 from langchain_core.runnables import RunnableLambda
 
@@ -35,10 +35,10 @@ def test_streaming_reference_validation_across_chunk_boundaries():
         def invoke(self, query):
             return [Document(page_content="资料", metadata={"source": "资料.txt"})]
     class SplitChain:
-        def stream(self, value, config):
+        def stream(self, value):
             yield from ("回答[S", "1]，错误[S3", "-7]，未知[99]，未闭合[S8")
     service = RagService(Retriever(), RunnableLambda(lambda _: "unused"))
-    service.chain = SplitChain()
+    service.chat_model = SplitChain()
     answer = "".join(event.get("content", "") for event in service.stream_answer("问题", "split"))
     assert answer == "回答[S1]，错误，未知，未闭合"
 
@@ -72,7 +72,7 @@ def test_same_documents_ground_generation_and_sources_with_history():
             return [Document(page_content="请清理主刷。", metadata={"source": "维护保养.txt", "chunk_index": 0})]
     histories, prompts = {}, []
     def history(session_id):
-        return histories.setdefault(session_id, InMemoryChatMessageHistory())
+        return histories.setdefault(session_id, MemoryHistory())
     def model(prompt):
         prompts.append(prompt.to_messages())
         return "清理主刷。[S1]"
@@ -112,7 +112,7 @@ def test_json_payload_preserves_quotes_braces_and_untrusted_reference_text():
     def model(prompt):
         prompts.append(prompt.to_messages())
         return "回答[S1]"
-    history = InMemoryChatMessageHistory()
+    history = MemoryHistory()
     service = RagService(Retriever(), RunnableLambda(model), lambda _: history)
     events = list(service.stream_answer(query, "json-test"))
     assert [message.type for message in prompts[0]] == ["system", "human"]
