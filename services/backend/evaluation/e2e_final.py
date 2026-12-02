@@ -237,9 +237,11 @@ def run_evaluation(base_url: str, *, respect_retry_after: bool = True) -> dict:
                     "evidence_rank": rank,
                     **{k: v for k, v in res.items() if k != "sources"},
                 })
-            # Verify cross-client 403 once on the first multi-turn session
+            # Verify cross-client 403 once using a fresh client with no shared cookies or token
             if not ownership_403_verified:
-                probe = _stream_chat(client, base_url, "越权测试", sid, None, respect_retry_after=respect_retry_after)
+                with httpx.Client(timeout=httpx.Timeout(15.0, connect=5.0)) as fresh_client:
+                    probe = _stream_chat(fresh_client, base_url, "越权测试", sid, None,
+                                         respect_retry_after=respect_retry_after)
                 ownership_403_verified = probe.get("http_status") == 403
             multiturn_rows.append({
                 "id": mt["id"],
