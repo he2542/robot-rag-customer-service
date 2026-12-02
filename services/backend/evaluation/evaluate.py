@@ -7,26 +7,32 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from langchain_community.embeddings import DashScopeEmbeddings
-
 from src import config
 from src.crud.knowledge import scoped_chunks
 from src.services.corpus import KNOWLEDGE_BASE, load_internal_files
+from src.services.dashscope_client import DashScopeEmbeddingClient
 from src.services.retrieval import InternalKnowledgeRetriever, as_documents
 from src.services.rerank import Reranker
 
 
 class TimedRetriever(InternalKnowledgeRetriever):
-    def _vector_search(self, query, hashes):
+    def __init__(self, embedding, reranker=None):
+        super().__init__(embedding, reranker)
+        self.vector_ms = 0.0
+        self.keyword_ms = 0.0
+
+    def _vector_search(self, query, hashes, cache=None, **filters):
         start = time.perf_counter()
-        result = super()._vector_search(query, hashes)
+        result = super()._vector_search(query, hashes, cache, **filters)
         self.vector_ms = (time.perf_counter() - start) * 1000
         return result
 
-    def _keyword_search(self, query, hashes):
+    def rankings(self, query, mode="hybrid", *, doc_categories=None, sources=None, _embedding_cache=None):
+        self.vector_ms = 0.0
         start = time.perf_counter()
-        result = super()._keyword_search(query, hashes)
-        self.keyword_ms = (time.perf_counter() - start) * 1000
+        result = super().rankings(query, mode, doc_categories=doc_categories,
+                                  sources=sources, _embedding_cache=_embedding_cache)
+        self.keyword_ms = max(0.0, (time.perf_counter() - start) * 1000 - self.vector_ms)
         return result
 
 
@@ -57,7 +63,7 @@ def main():
         if not relevant:
             raise ValueError(f"No current chunk contains evidence for {question['id']}")
         labels[question["id"]] = relevant
-    retriever = TimedRetriever(DashScopeEmbeddings(model=config.embedding_model_name))
+    retriever = TimedRetriever(DashScopeEmbeddingClient())
     reranker = Reranker() if args.rerank else None
     rows = []
     for question in dataset["questions"]:
