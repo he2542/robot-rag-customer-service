@@ -79,3 +79,5 @@ if rate_limit_requests < 0 or rate_limit_window_seconds <= 0:
 trust_proxy_headers = _ops_bool("RAG_TRUST_PROXY_HEADERS", "false")
 session_ownership_enabled = _ops_bool("RAG_SESSION_OWNERSHIP_ENABLED", "true")
 session_secret = os.environ.get("RAG_SESSION_SECRET") or None
+
+chat_url = os.environ.get("RAG_CHAT_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
